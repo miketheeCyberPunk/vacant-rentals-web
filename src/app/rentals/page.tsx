@@ -614,7 +614,7 @@ export default function RentalsPage() {
         </div>
 
         <p className="mt-5">
-          © {new Date().getFullYear()} VACANT RENTALS. All rights reserved.
+          © 2026 VACANT RENTALS. All rights reserved.
         </p>
       </footer>
     </main>
