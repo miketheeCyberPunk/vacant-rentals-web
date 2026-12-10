@@ -35,11 +35,13 @@ export default function PropertyDetailsPage() {
 
   const [property, setProperty] = useState<RentalDetails | null>(null);
   const [loading, setLoading] = useState(true);
-  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState("");
 
   const [images, setImages] = useState<string[]>([]);
-  const [verificationStatus, setVerificationStatus] = useState("unverified");
+  const [verificationStatus, setVerificationStatus] =
+    useState("unverified");
+
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
 
   const [reportCategory, setReportCategory] = useState("fake_listing");
   const [reportDescription, setReportDescription] = useState("");
@@ -47,7 +49,7 @@ export default function PropertyDetailsPage() {
   const [reportNotice, setReportNotice] = useState("");
   const [reportError, setReportError] = useState("");
 
-  // Load property details after confirming that a session exists.
+  // Load property details for both logged-in and logged-out visitors.
   useEffect(() => {
     let active = true;
 
@@ -56,6 +58,7 @@ export default function PropertyDetailsPage() {
         setLoading(true);
         setError("");
 
+        // Check whether the visitor is logged in.
         const { data: sessionData, error: sessionError } =
           await supabase.auth.getSession();
 
@@ -63,19 +66,13 @@ export default function PropertyDetailsPage() {
           throw new Error(sessionError.message);
         }
 
-        if (!sessionData.session) {
-          if (active) {
-            setRedirecting(true);
-            setLoading(false);
-          }
-
-          router.replace(
-            `/login?redirect=${encodeURIComponent(`/property/${unitId}`)}`
-          );
-
-          return;
+        if (active) {
+          setIsLoggedIn(!!sessionData.session);
         }
 
+        // Load public property details.
+        // The Supabase function controls whether the phone number
+        // is returned depending on the visitor's login status.
         const { data, error: detailsError } = await supabase.rpc(
           "get_rental_details",
           { p_unit_id: unitId }
@@ -171,7 +168,7 @@ export default function PropertyDetailsPage() {
     return () => {
       active = false;
     };
-  }, [unitId, router]);
+  }, [unitId]);
 
   // Submit a property report. Login is required.
   async function submitReport(e: React.FormEvent<HTMLFormElement>) {
@@ -183,7 +180,9 @@ export default function PropertyDetailsPage() {
     if (!property) return;
 
     if (reportDescription.trim().length < 5) {
-      setReportError("Please explain the problem in at least 5 characters.");
+      setReportError(
+        "Please explain the problem in at least 5 characters."
+      );
       return;
     }
 
@@ -198,9 +197,7 @@ export default function PropertyDetailsPage() {
       }
 
       if (!sessionData.session) {
-        setReportSubmitting(false);
-
-        router.replace(
+        router.push(
           `/login?redirect=${encodeURIComponent(`/property/${unitId}`)}`
         );
 
@@ -226,6 +223,7 @@ export default function PropertyDetailsPage() {
 
       setReportDescription("");
       setReportCategory("fake_listing");
+
       setReportNotice(
         "Thank you. Your report has been submitted for review."
       );
@@ -242,16 +240,7 @@ export default function PropertyDetailsPage() {
     }
   }
 
-  if (redirecting) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-gray-50">
-        <p className="font-semibold text-gray-600">
-          Redirecting you to login...
-        </p>
-      </main>
-    );
-  }
-
+  // Loading screen.
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-gray-50">
@@ -262,6 +251,7 @@ export default function PropertyDetailsPage() {
     );
   }
 
+  // Error screen.
   if (error || !property) {
     return (
       <main className="min-h-screen bg-gray-50 px-6 py-20 text-center">
@@ -281,6 +271,7 @@ export default function PropertyDetailsPage() {
     );
   }
 
+  // Prepare landlord contact links.
   const cleanedPhone = (property.contact_phone || "").replace(/\D/g, "");
 
   const callLink = cleanedPhone ? `tel:${cleanedPhone}` : "";
@@ -295,25 +286,37 @@ export default function PropertyDetailsPage() {
       )}`
     : "";
 
+  const loginUrl = `/login?redirect=${encodeURIComponent(
+    `/property/${unitId}`
+  )}`;
+
   return (
     <main className="min-h-screen bg-gray-50 text-gray-900">
+      {/* Navigation */}
       <nav className="flex flex-wrap items-center justify-between gap-4 border-b bg-white px-6 py-5 md:px-16">
         <Link href="/" className="text-2xl font-black text-emerald-700">
           VACANT<span className="text-gray-900"> RENTALS</span>
         </Link>
 
         <div className="flex flex-wrap items-center gap-5 text-sm font-semibold">
-          <Link href="/feedback" className="text-gray-600 hover:text-emerald-700">
+          <Link
+            href="/feedback"
+            className="text-gray-600 hover:text-emerald-700"
+          >
             Feedback
           </Link>
 
-          <Link href="/rentals" className="text-emerald-700 hover:text-emerald-900">
+          <Link
+            href="/rentals"
+            className="text-emerald-700 hover:text-emerald-900"
+          >
             ← Back to Houses
           </Link>
         </div>
       </nav>
 
       <div className="mx-auto max-w-5xl px-5 py-10">
+        {/* Property heading */}
         <div className="mb-7">
           <div className="flex flex-wrap items-center gap-3">
             <span className="rounded-full bg-emerald-100 px-4 py-2 text-xs font-bold text-emerald-800">
@@ -341,6 +344,7 @@ export default function PropertyDetailsPage() {
           </p>
         </div>
 
+        {/* Property photos */}
         <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
           {images.length > 0 ? (
             <div className="grid gap-2 p-2 md:grid-cols-2">
@@ -362,32 +366,42 @@ export default function PropertyDetailsPage() {
 
         <div className="mt-8 grid gap-7 md:grid-cols-3">
           <section className="space-y-6 md:col-span-2">
+            {/* House information */}
             <div className="rounded-2xl bg-white p-6 shadow-sm">
               <h2 className="text-xl font-black">House Information</h2>
 
               <div className="mt-5 grid grid-cols-2 gap-5">
                 <div>
                   <p className="text-sm text-gray-500">House Type</p>
-                  <p className="mt-1 font-bold">{property.property_type}</p>
+                  <p className="mt-1 font-bold">
+                    {property.property_type}
+                  </p>
                 </div>
 
                 <div>
                   <p className="text-sm text-gray-500">Unit Number</p>
-                  <p className="mt-1 font-bold">{property.unit_number}</p>
+                  <p className="mt-1 font-bold">
+                    {property.unit_number}
+                  </p>
                 </div>
 
                 <div>
                   <p className="text-sm text-gray-500">Bedrooms</p>
-                  <p className="mt-1 font-bold">{property.bedrooms}</p>
+                  <p className="mt-1 font-bold">
+                    {property.bedrooms}
+                  </p>
                 </div>
 
                 <div>
                   <p className="text-sm text-gray-500">Bathrooms</p>
-                  <p className="mt-1 font-bold">{property.bathrooms}</p>
+                  <p className="mt-1 font-bold">
+                    {property.bathrooms}
+                  </p>
                 </div>
               </div>
             </div>
 
+            {/* Description */}
             <div className="rounded-2xl bg-white p-6 shadow-sm">
               <h2 className="text-xl font-black">Description</h2>
 
@@ -398,6 +412,7 @@ export default function PropertyDetailsPage() {
               </p>
             </div>
 
+            {/* Location */}
             <div className="rounded-2xl bg-white p-6 shadow-sm">
               <h2 className="text-xl font-black">Location</h2>
 
@@ -409,12 +424,16 @@ export default function PropertyDetailsPage() {
               </p>
             </div>
 
+            {/* Ratings and reviews */}
             <div className="rounded-2xl border border-amber-100 bg-white p-6 shadow-sm">
               <div className="flex items-center gap-3">
                 <span className="text-3xl">⭐</span>
 
                 <div>
-                  <h2 className="text-xl font-black">Ratings & Reviews</h2>
+                  <h2 className="text-xl font-black">
+                    Ratings & Reviews
+                  </h2>
+
                   <p className="text-sm text-gray-500">
                     Share your experience with this property.
                   </p>
@@ -438,8 +457,11 @@ export default function PropertyDetailsPage() {
               </p>
             </div>
 
+            {/* Report listing */}
             <div className="rounded-2xl border border-red-200 bg-white p-6 shadow-sm">
-              <h2 className="text-xl font-black">Report This Listing</h2>
+              <h2 className="text-xl font-black">
+                Report This Listing
+              </h2>
 
               <p className="mt-2 text-sm leading-6 text-gray-600">
                 See incorrect information, suspicious activity, or a property
@@ -458,51 +480,93 @@ export default function PropertyDetailsPage() {
                 </p>
               )}
 
-              <form onSubmit={submitReport} className="mt-5 space-y-4">
-                <div>
-                  <label className="mb-2 block text-sm font-bold">
-                    Reason for reporting
-                  </label>
+              {!isLoggedIn ? (
+                <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                  <p className="text-sm leading-6 text-gray-700">
+                    You need to log in to report a property listing.
+                    This helps us protect the platform from false reports.
+                  </p>
 
-                  <select
-                    value={reportCategory}
-                    onChange={(e) => setReportCategory(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white p-3"
+                  <Link
+                    href={loginUrl}
+                    className="mt-4 block rounded-lg bg-emerald-700 px-5 py-3 text-center font-bold text-white hover:bg-emerald-800"
                   >
-                    <option value="fake_listing">Fake or non-existent listing</option>
-                    <option value="incorrect_information">Incorrect property information</option>
-                    <option value="wrong_photos">Misleading or incorrect photos</option>
-                    <option value="unavailable_property">Property is not available</option>
-                    <option value="suspected_scam">Suspected scam or fraud</option>
-                    <option value="other">Other concern</option>
-                  </select>
+                    Log In to Report This Listing
+                  </Link>
                 </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-bold">
-                    Explain the problem
-                  </label>
-
-                  <textarea
-                    value={reportDescription}
-                    onChange={(e) => setReportDescription(e.target.value)}
-                    required
-                    minLength={5}
-                    maxLength={2000}
-                    rows={4}
-                    placeholder="Please explain what you noticed..."
-                    className="w-full rounded-lg border border-slate-300 bg-white p-3"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={reportSubmitting}
-                  className="w-full rounded-lg bg-red-700 px-5 py-3 font-bold text-white hover:bg-red-800 disabled:opacity-50"
+              ) : (
+                <form
+                  onSubmit={submitReport}
+                  className="mt-5 space-y-4"
                 >
-                  {reportSubmitting ? "Submitting Report..." : "Submit Report"}
-                </button>
-              </form>
+                  <div>
+                    <label className="mb-2 block text-sm font-bold">
+                      Reason for reporting
+                    </label>
+
+                    <select
+                      value={reportCategory}
+                      onChange={(e) =>
+                        setReportCategory(e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white p-3"
+                    >
+                      <option value="fake_listing">
+                        Fake or non-existent listing
+                      </option>
+
+                      <option value="incorrect_information">
+                        Incorrect property information
+                      </option>
+
+                      <option value="wrong_photos">
+                        Misleading or incorrect photos
+                      </option>
+
+                      <option value="unavailable_property">
+                        Property is not available
+                      </option>
+
+                      <option value="suspected_scam">
+                        Suspected scam or fraud
+                      </option>
+
+                      <option value="other">
+                        Other concern
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-bold">
+                      Explain the problem
+                    </label>
+
+                    <textarea
+                      value={reportDescription}
+                      onChange={(e) =>
+                        setReportDescription(e.target.value)
+                      }
+                      required
+                      minLength={5}
+                      maxLength={2000}
+                      rows={4}
+                      placeholder="Please explain what you noticed..."
+                      className="w-full rounded-lg border border-slate-300 bg-white p-3"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={reportSubmitting}
+                    className="w-full rounded-lg bg-red-700 px-5 py-3 font-bold text-white hover:bg-red-800 disabled:opacity-50"
+                  >
+                    {reportSubmitting
+                      ? "Submitting Report..."
+                      : "Submit Report"}
+                  </button>
+                </form>
+              )}
 
               <p className="mt-3 text-xs text-gray-500">
                 Reports are reviewed by the VACANT RENTALS administration team.
@@ -510,14 +574,22 @@ export default function PropertyDetailsPage() {
             </div>
           </section>
 
+          {/* Rent, deposit and landlord contact */}
           <aside className="h-fit rounded-2xl bg-white p-6 shadow-sm">
-            <p className="text-sm font-semibold text-gray-500">Monthly Rent</p>
-
-            <p className="mt-2 text-3xl font-black text-emerald-700">
-              KSh {Math.round(Number(property.monthly_rent)).toLocaleString()}
+            <p className="text-sm font-semibold text-gray-500">
+              Monthly Rent
             </p>
 
-            <p className="mt-1 text-sm text-gray-500">Per month</p>
+            <p className="mt-2 text-3xl font-black text-emerald-700">
+              KSh{" "}
+              {Math.round(
+                Number(property.monthly_rent)
+              ).toLocaleString()}
+            </p>
+
+            <p className="mt-1 text-sm text-gray-500">
+              Per month
+            </p>
 
             <hr className="my-6" />
 
@@ -527,7 +599,10 @@ export default function PropertyDetailsPage() {
               <p className="mt-3 text-gray-700">
                 Deposit:{" "}
                 <strong>
-                  KSh {Math.round(Number(property.deposit_amount || 0)).toLocaleString()}
+                  KSh{" "}
+                  {Math.round(
+                    Number(property.deposit_amount || 0)
+                  ).toLocaleString()}
                 </strong>
               </p>
             ) : (
@@ -540,7 +615,33 @@ export default function PropertyDetailsPage() {
 
             <h2 className="font-black">Contact for Enquiries</h2>
 
-            {cleanedPhone ? (
+            {!isLoggedIn ? (
+              <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                <div className="text-center text-3xl">
+                  🔒
+                </div>
+
+                <p className="mt-3 text-center text-sm font-semibold leading-6 text-gray-700">
+                  Interested in this house?
+                </p>
+
+                <p className="mt-2 text-center text-sm leading-6 text-gray-600">
+                  Log in or create an account to view the landlord's
+                  contact details and make enquiries.
+                </p>
+
+                <Link
+                  href={loginUrl}
+                  className="mt-4 block rounded-xl bg-emerald-700 px-5 py-4 text-center font-bold text-white hover:bg-emerald-800"
+                >
+                  Log In to View Contact
+                </Link>
+
+                <p className="mt-3 text-center text-xs text-gray-500">
+                  New to VACANT RENTALS? You can create an account.
+                </p>
+              </div>
+            ) : cleanedPhone ? (
               <div className="mt-4 space-y-3">
                 <a
                   href={callLink}
@@ -574,23 +675,35 @@ export default function PropertyDetailsPage() {
         </div>
       </div>
 
+      {/* Footer */}
       <footer className="mt-10 bg-gray-950 px-6 py-8 text-center text-white">
-        <h2 className="font-black text-emerald-400">VACANT RENTALS</h2>
+        <h2 className="font-black text-emerald-400">
+          VACANT RENTALS
+        </h2>
 
         <p className="mt-2 text-sm text-gray-400">
           Find Your Next Home, Without the Hassle.
         </p>
 
         <div className="mt-5 flex flex-wrap justify-center gap-6 text-sm">
-          <Link href="/" className="text-gray-400 hover:text-white">
+          <Link
+            href="/"
+            className="text-gray-400 hover:text-white"
+          >
             Home
           </Link>
 
-          <Link href="/rentals" className="text-gray-400 hover:text-white">
+          <Link
+            href="/rentals"
+            className="text-gray-400 hover:text-white"
+          >
             Find a House
           </Link>
 
-          <Link href="/feedback" className="text-gray-400 hover:text-white">
+          <Link
+            href="/feedback"
+            className="text-gray-400 hover:text-white"
+          >
             Send Feedback
           </Link>
         </div>
