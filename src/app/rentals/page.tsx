@@ -18,6 +18,7 @@ type Rental = {
   bathrooms: number;
   listing_created_at: string;
   image_urls: string[];
+  verification_status: string | null;
 };
 
 type SearchFilters = {
@@ -204,7 +205,10 @@ export default function RentalsPage() {
       return;
     }
 
-    const rentalRows = (data || []) as Omit<Rental, "image_urls">[];
+    const rentalRows = (data || []) as Omit<
+      Rental,
+      "image_urls"
+    >[];
 
     if (rentalRows.length === 0) {
       setRentals([]);
@@ -216,19 +220,19 @@ export default function RentalsPage() {
       ...new Set(rentalRows.map((rental) => rental.property_id))
     ];
 
-    const { data: images, error: imageError } = await supabase
+    const { data: imageData, error: imageError } = await supabase
       .from("property_images")
       .select("property_id, storage_path")
       .in("property_id", propertyIds)
       .order("created_at", { ascending: true });
 
     if (imageError) {
-      console.error(imageError);
+      console.error("Could not load property images:", imageError);
     }
 
     const imageMap: Record<string, string[]> = {};
 
-    (images || []).forEach((image) => {
+    (imageData || []).forEach((image) => {
       const { data: publicUrlData } = supabase.storage
         .from("property-photos")
         .getPublicUrl(image.storage_path);
@@ -242,6 +246,7 @@ export default function RentalsPage() {
 
     const rentalsWithImages: Rental[] = rentalRows.map((rental) => ({
       ...rental,
+      verification_status: rental.verification_status,
       image_urls: imageMap[rental.property_id] || []
     }));
 
@@ -554,10 +559,18 @@ export default function RentalsPage() {
                 </div>
 
                 <div className="p-5">
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">
-                      {rental.property_type}
-                    </span>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">
+                        {rental.property_type}
+                      </span>
+
+                      {rental.verification_status === "verified" && (
+                        <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                          ✓ VERIFIED PROPERTY
+                        </span>
+                      )}
+                    </div>
 
                     <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-700">
                       AVAILABLE

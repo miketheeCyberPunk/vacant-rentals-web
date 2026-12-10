@@ -35,15 +35,19 @@ export default function PropertyDetailsPage() {
 
   const [property, setProperty] = useState<RentalDetails | null>(null);
   const [loading, setLoading] = useState(true);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState("");
+
   const [images, setImages] = useState<string[]>([]);
   const [verificationStatus, setVerificationStatus] = useState("unverified");
+
   const [reportCategory, setReportCategory] = useState("fake_listing");
   const [reportDescription, setReportDescription] = useState("");
   const [reportSubmitting, setReportSubmitting] = useState(false);
   const [reportNotice, setReportNotice] = useState("");
   const [reportError, setReportError] = useState("");
 
+  // Load property details after confirming that a session exists.
   useEffect(() => {
     let active = true;
 
@@ -52,15 +56,23 @@ export default function PropertyDetailsPage() {
         setLoading(true);
         setError("");
 
-        const { data: authData, error: authError } =
-          await supabase.auth.getUser();
+        const { data: sessionData, error: sessionError } =
+          await supabase.auth.getSession();
 
-        if (authError) throw authError;
+        if (sessionError) {
+          throw new Error(sessionError.message);
+        }
 
-        if (!authData.user) {
+        if (!sessionData.session) {
+          if (active) {
+            setRedirecting(true);
+            setLoading(false);
+          }
+
           router.replace(
             `/login?redirect=${encodeURIComponent(`/property/${unitId}`)}`
           );
+
           return;
         }
 
@@ -69,18 +81,27 @@ export default function PropertyDetailsPage() {
           { p_unit_id: unitId }
         );
 
-        if (detailsError) throw detailsError;
+        if (detailsError) {
+          console.error("RENTAL DETAILS ERROR:", detailsError);
+
+          throw new Error(
+            `Could not load house details: ${detailsError.message}`
+          );
+        }
 
         const rental = Array.isArray(data) ? data[0] : data;
 
         if (!rental) {
-          throw new Error("This house is no longer available or could not be found.");
+          throw new Error(
+            "This house could not be found or is no longer available."
+          );
         }
 
         if (!active) return;
 
         setProperty(rental as RentalDetails);
 
+        // Load property verification status.
         const { data: verificationData, error: verificationError } =
           await supabase
             .from("properties")
@@ -88,7 +109,13 @@ export default function PropertyDetailsPage() {
             .eq("id", rental.property_id)
             .maybeSingle();
 
-        if (verificationError) throw verificationError;
+        if (verificationError) {
+          console.error("VERIFICATION ERROR:", verificationError);
+
+          throw new Error(
+            `Could not load verification status: ${verificationError.message}`
+          );
+        }
 
         if (active) {
           setVerificationStatus(
@@ -96,6 +123,7 @@ export default function PropertyDetailsPage() {
           );
         }
 
+        // Load property photos.
         const imagePaths: string[] = rental.image_paths || [];
 
         if (imagePaths.length > 0) {
@@ -106,76 +134,122 @@ export default function PropertyDetailsPage() {
                   .from("property-photos")
                   .createSignedUrl(path, 3600);
 
-              if (imageError) return "";
+              if (imageError) {
+                console.error("IMAGE ERROR:", imageError);
+                return "";
+              }
+
               return signedData?.signedUrl || "";
             })
           );
 
-          if (active) setImages(signedImages.filter(Boolean));
+          if (active) {
+            setImages(signedImages.filter(Boolean));
+          }
         }
       } catch (err) {
+        console.error("PROPERTY DETAILS ERROR:", err);
+
         if (active) {
-          setError(err instanceof Error ? err.message : "Something went wrong.");
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Something went wrong."
+          );
         }
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     }
 
-    if (unitId) loadProperty();
+    if (unitId) {
+      loadProperty();
+    }
 
     return () => {
       active = false;
     };
   }, [unitId, router]);
 
+  // Submit a property report. Login is required.
   async function submitReport(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
     setReportError("");
     setReportNotice("");
 
     if (!property) return;
 
     if (reportDescription.trim().length < 5) {
-      setReportError("Please provide at least 5 characters explaining the issue.");
+      setReportError("Please explain the problem in at least 5 characters.");
       return;
     }
 
     setReportSubmitting(true);
 
-    const { data: authData, error: authError } =
-      await supabase.auth.getUser();
+    try {
+      const { data: sessionData, error: sessionError } =
+        await supabase.auth.getSession();
 
-    if (authError || !authData.user) {
-      setReportSubmitting(false);
-      router.replace(
-        `/login?redirect=${encodeURIComponent(`/property/${unitId}`)}`
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!sessionData.session) {
+        setReportSubmitting(false);
+
+        router.replace(
+          `/login?redirect=${encodeURIComponent(`/property/${unitId}`)}`
+        );
+
+        return;
+      }
+
+      const user = sessionData.session.user;
+
+      const { error: insertError } = await supabase
+        .from("property_reports")
+        .insert({
+          property_id: property.property_id,
+          unit_id: property.unit_id,
+          reporter_id: user.id,
+          category: reportCategory,
+          description: reportDescription.trim(),
+          status: "new",
+        });
+
+      if (insertError) {
+        throw insertError;
+      }
+
+      setReportDescription("");
+      setReportCategory("fake_listing");
+      setReportNotice(
+        "Thank you. Your report has been submitted for review."
       );
-      return;
+    } catch (err) {
+      console.error("REPORT ERROR:", err);
+
+      setReportError(
+        err instanceof Error
+          ? err.message
+          : "Your report could not be submitted. Please try again."
+      );
+    } finally {
+      setReportSubmitting(false);
     }
+  }
 
-    const { error: insertError } = await supabase
-      .from("property_reports")
-      .insert({
-        property_id: property.property_id,
-        unit_id: property.unit_id,
-        reporter_id: authData.user.id,
-        category: reportCategory,
-        description: reportDescription.trim(),
-        status: "new"
-      });
-
-    setReportSubmitting(false);
-
-    if (insertError) {
-      console.error(insertError);
-      setReportError("Your report could not be submitted. Please try again.");
-      return;
-    }
-
-    setReportDescription("");
-    setReportCategory("fake_listing");
-    setReportNotice("Thank you. Your report has been submitted for review.");
+  if (redirecting) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-gray-50">
+        <p className="font-semibold text-gray-600">
+          Redirecting you to login...
+        </p>
+      </main>
+    );
   }
 
   if (loading) {
@@ -192,7 +266,11 @@ export default function PropertyDetailsPage() {
     return (
       <main className="min-h-screen bg-gray-50 px-6 py-20 text-center">
         <h1 className="text-2xl font-black">House Details</h1>
-        <p className="mt-4 text-red-600">{error || "House not found."}</p>
+
+        <p className="mt-4 text-red-600">
+          {error || "House not found."}
+        </p>
+
         <Link
           href="/rentals"
           className="mt-6 inline-block rounded-lg bg-emerald-700 px-6 py-3 font-bold text-white"
@@ -204,6 +282,7 @@ export default function PropertyDetailsPage() {
   }
 
   const cleanedPhone = (property.contact_phone || "").replace(/\D/g, "");
+
   const callLink = cleanedPhone ? `tel:${cleanedPhone}` : "";
 
   const whatsappPhone = cleanedPhone.startsWith("0")
@@ -227,6 +306,7 @@ export default function PropertyDetailsPage() {
           <Link href="/feedback" className="text-gray-600 hover:text-emerald-700">
             Feedback
           </Link>
+
           <Link href="/rentals" className="text-emerald-700 hover:text-emerald-900">
             ← Back to Houses
           </Link>
@@ -237,7 +317,7 @@ export default function PropertyDetailsPage() {
         <div className="mb-7">
           <div className="flex flex-wrap items-center gap-3">
             <span className="rounded-full bg-emerald-100 px-4 py-2 text-xs font-bold text-emerald-800">
-              {property.status.toUpperCase()}
+              {property.status?.toUpperCase()}
             </span>
 
             {verificationStatus === "verified" ? (
@@ -284,19 +364,23 @@ export default function PropertyDetailsPage() {
           <section className="space-y-6 md:col-span-2">
             <div className="rounded-2xl bg-white p-6 shadow-sm">
               <h2 className="text-xl font-black">House Information</h2>
+
               <div className="mt-5 grid grid-cols-2 gap-5">
                 <div>
                   <p className="text-sm text-gray-500">House Type</p>
                   <p className="mt-1 font-bold">{property.property_type}</p>
                 </div>
+
                 <div>
                   <p className="text-sm text-gray-500">Unit Number</p>
                   <p className="mt-1 font-bold">{property.unit_number}</p>
                 </div>
+
                 <div>
                   <p className="text-sm text-gray-500">Bedrooms</p>
                   <p className="mt-1 font-bold">{property.bedrooms}</p>
                 </div>
+
                 <div>
                   <p className="text-sm text-gray-500">Bathrooms</p>
                   <p className="mt-1 font-bold">{property.bathrooms}</p>
@@ -306,13 +390,17 @@ export default function PropertyDetailsPage() {
 
             <div className="rounded-2xl bg-white p-6 shadow-sm">
               <h2 className="text-xl font-black">Description</h2>
+
               <p className="mt-4 whitespace-pre-line leading-7 text-gray-600">
-                {property.unit_description || property.building_description || "No description has been provided."}
+                {property.unit_description ||
+                  property.building_description ||
+                  "No description has been provided."}
               </p>
             </div>
 
             <div className="rounded-2xl bg-white p-6 shadow-sm">
               <h2 className="text-xl font-black">Location</h2>
+
               <p className="mt-4 leading-7 text-gray-600">
                 {property.address || "Address not provided"}
                 <br />
@@ -324,6 +412,7 @@ export default function PropertyDetailsPage() {
             <div className="rounded-2xl border border-amber-100 bg-white p-6 shadow-sm">
               <div className="flex items-center gap-3">
                 <span className="text-3xl">⭐</span>
+
                 <div>
                   <h2 className="text-xl font-black">Ratings & Reviews</h2>
                   <p className="text-sm text-gray-500">
@@ -333,7 +422,8 @@ export default function PropertyDetailsPage() {
               </div>
 
               <p className="mt-4 leading-7 text-gray-600">
-                Read reviews from other users and help future house hunters make informed decisions.
+                Read reviews from other users and help future house hunters
+                make informed decisions.
               </p>
 
               <Link
@@ -342,17 +432,18 @@ export default function PropertyDetailsPage() {
               >
                 ⭐ View Ratings & Write a Review
               </Link>
+
               <p className="mt-3 text-center text-xs text-gray-500">
                 Registered users can submit property reviews.
               </p>
             </div>
 
             <div className="rounded-2xl border border-red-200 bg-white p-6 shadow-sm">
-              <h2 className="text-xl font-black text-slate-950">
-                Report This Listing
-              </h2>
-              <p className="mt-2 text-sm leading-6 text-slate-600">
-                See incorrect information, suspicious activity, or a property that may not exist? Let us know so our team can review it.
+              <h2 className="text-xl font-black">Report This Listing</h2>
+
+              <p className="mt-2 text-sm leading-6 text-gray-600">
+                See incorrect information, suspicious activity, or a property
+                that may not exist? Let us know so our team can review it.
               </p>
 
               {reportNotice && (
@@ -369,13 +460,14 @@ export default function PropertyDetailsPage() {
 
               <form onSubmit={submitReport} className="mt-5 space-y-4">
                 <div>
-                  <label className="mb-2 block text-sm font-bold text-slate-800">
+                  <label className="mb-2 block text-sm font-bold">
                     Reason for reporting
                   </label>
+
                   <select
                     value={reportCategory}
                     onChange={(e) => setReportCategory(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white p-3 text-slate-900"
+                    className="w-full rounded-lg border border-slate-300 bg-white p-3"
                   >
                     <option value="fake_listing">Fake or non-existent listing</option>
                     <option value="incorrect_information">Incorrect property information</option>
@@ -387,9 +479,10 @@ export default function PropertyDetailsPage() {
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-sm font-bold text-slate-800">
+                  <label className="mb-2 block text-sm font-bold">
                     Explain the problem
                   </label>
+
                   <textarea
                     value={reportDescription}
                     onChange={(e) => setReportDescription(e.target.value)}
@@ -398,7 +491,7 @@ export default function PropertyDetailsPage() {
                     maxLength={2000}
                     rows={4}
                     placeholder="Please explain what you noticed..."
-                    className="w-full rounded-lg border border-slate-300 bg-white p-3 text-slate-900 placeholder:text-slate-500"
+                    className="w-full rounded-lg border border-slate-300 bg-white p-3"
                   />
                 </div>
 
@@ -410,38 +503,52 @@ export default function PropertyDetailsPage() {
                   {reportSubmitting ? "Submitting Report..." : "Submit Report"}
                 </button>
               </form>
-              <p className="mt-3 text-xs text-slate-500">
-                Reports are reviewed by the VACANT RENTALS administration team. Please report only genuine concerns.
+
+              <p className="mt-3 text-xs text-gray-500">
+                Reports are reviewed by the VACANT RENTALS administration team.
               </p>
             </div>
           </section>
 
           <aside className="h-fit rounded-2xl bg-white p-6 shadow-sm">
             <p className="text-sm font-semibold text-gray-500">Monthly Rent</p>
+
             <p className="mt-2 text-3xl font-black text-emerald-700">
               KSh {Math.round(Number(property.monthly_rent)).toLocaleString()}
             </p>
+
             <p className="mt-1 text-sm text-gray-500">Per month</p>
 
             <hr className="my-6" />
 
             <h2 className="font-black">Deposit Information</h2>
+
             {property.deposit_required ? (
               <p className="mt-3 text-gray-700">
-                Deposit: <strong>KSh {Math.round(Number(property.deposit_amount || 0)).toLocaleString()}</strong>
+                Deposit:{" "}
+                <strong>
+                  KSh {Math.round(Number(property.deposit_amount || 0)).toLocaleString()}
+                </strong>
               </p>
             ) : (
-              <p className="mt-3 font-semibold text-emerald-700">No deposit required</p>
+              <p className="mt-3 font-semibold text-emerald-700">
+                No deposit required
+              </p>
             )}
 
             <hr className="my-6" />
 
             <h2 className="font-black">Contact for Enquiries</h2>
+
             {cleanedPhone ? (
               <div className="mt-4 space-y-3">
-                <a href={callLink} className="block rounded-xl bg-emerald-700 px-5 py-4 text-center font-bold text-white hover:bg-emerald-800">
+                <a
+                  href={callLink}
+                  className="block rounded-xl bg-emerald-700 px-5 py-4 text-center font-bold text-white hover:bg-emerald-800"
+                >
                   📞 Call for Enquiries
                 </a>
+
                 <a
                   href={whatsappLink}
                   target="_blank"
@@ -450,9 +557,6 @@ export default function PropertyDetailsPage() {
                 >
                   WhatsApp for Enquiries
                 </a>
-                <p className="text-center text-xs text-gray-500">
-                  Call or send a WhatsApp message to enquire about this unit.
-                </p>
               </div>
             ) : (
               <p className="mt-3 text-sm text-gray-500">
@@ -472,14 +576,25 @@ export default function PropertyDetailsPage() {
 
       <footer className="mt-10 bg-gray-950 px-6 py-8 text-center text-white">
         <h2 className="font-black text-emerald-400">VACANT RENTALS</h2>
+
         <p className="mt-2 text-sm text-gray-400">
           Find Your Next Home, Without the Hassle.
         </p>
+
         <div className="mt-5 flex flex-wrap justify-center gap-6 text-sm">
-          <Link href="/" className="text-gray-400 hover:text-white">Home</Link>
-          <Link href="/rentals" className="text-gray-400 hover:text-white">Find a House</Link>
-          <Link href="/feedback" className="text-gray-400 hover:text-white">Send Feedback</Link>
+          <Link href="/" className="text-gray-400 hover:text-white">
+            Home
+          </Link>
+
+          <Link href="/rentals" className="text-gray-400 hover:text-white">
+            Find a House
+          </Link>
+
+          <Link href="/feedback" className="text-gray-400 hover:text-white">
+            Send Feedback
+          </Link>
         </div>
+
         <p className="mt-6 text-xs text-gray-500">
           © 2026 VACANT RENTALS. All rights reserved.
         </p>

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import InstallApp from "./InstallApp";
 
 const properties = [
   {
@@ -126,6 +127,8 @@ export default function Home() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <InstallApp />
+
           {checkingAuth ? (
             <span className="text-sm text-gray-500">
               Checking account...
@@ -134,12 +137,10 @@ export default function Home() {
             <>
               <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-green-500" />
-
                 <div>
                   <p className="text-xs font-bold text-emerald-800">
                     Logged in
                   </p>
-
                   <p className="max-w-40 truncate text-sm font-semibold text-gray-800">
                     Welcome, {userName}
                   </p>
@@ -222,7 +223,6 @@ export default function Home() {
             <label className="text-xs font-bold text-gray-500">
               LOCATION
             </label>
-
             <input
               placeholder="e.g. Nairobi, Kitale"
               className="mt-2 w-full text-sm text-gray-900 outline-none"
@@ -233,7 +233,6 @@ export default function Home() {
             <label className="text-xs font-bold text-gray-500">
               HOUSE TYPE
             </label>
-
             <select className="mt-2 w-full bg-white text-sm text-gray-900 outline-none">
               <option>Any house</option>
               <option>Bedsitter</option>
@@ -248,7 +247,6 @@ export default function Home() {
             <label className="text-xs font-bold text-gray-500">
               MAXIMUM RENT
             </label>
-
             <select className="mt-2 w-full bg-white text-sm text-gray-900 outline-none">
               <option>Any budget</option>
               <option>KSh 5,000</option>
@@ -270,6 +268,11 @@ export default function Home() {
         <p className="mt-5 text-sm text-gray-400">
           Find your next home anywhere in Kenya.
         </p>
+
+        {/* Mobile app installation */}
+        <div className="mt-8 flex justify-center">
+          <InstallApp />
+        </div>
       </section>
 
       {/* Property listings */}
@@ -279,11 +282,9 @@ export default function Home() {
             <p className="font-bold text-emerald-700">
               EXPLORE RENTALS
             </p>
-
             <h2 className="mt-2 text-3xl font-black">
               Featured Houses
             </h2>
-
             <p className="mt-2 text-gray-500">
               Discover homes that match your budget.
             </p>
