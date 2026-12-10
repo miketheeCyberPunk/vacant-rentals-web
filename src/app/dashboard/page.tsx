@@ -31,6 +31,10 @@ type Verification = {
   admin_note: string | null;
 };
 
+type PropertyVerificationRow = Verification & {
+  property_id: string;
+};
+
 export default function DashboardPage() {
   const router = useRouter();
 
@@ -40,6 +44,7 @@ export default function DashboardPage() {
     useState<Verification | null>(null);
   const [propertyVerifications, setPropertyVerifications] =
     useState<Record<string, Verification>>({});
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [userEmail, setUserEmail] = useState("");
@@ -48,6 +53,7 @@ export default function DashboardPage() {
   const [landlordNotes, setLandlordNotes] = useState("");
   const [propertyNotes, setPropertyNotes] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState("");
+  const [deletingPropertyId, setDeletingPropertyId] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -67,6 +73,15 @@ export default function DashboardPage() {
         }
 
         setUserEmail(user.email || "");
+
+        const savedName =
+          user.user_metadata?.full_name ||
+          user.user_metadata?.name ||
+          user.email?.split("@")[0] ||
+          "Landlord";
+
+        setFullName(savedName);
+        setPhone(user.user_metadata?.phone || "");
 
         const { data: propertyData, error: propertyError } =
           await supabase
@@ -104,16 +119,18 @@ export default function DashboardPage() {
 
         const verificationMap: Record<string, Verification> = {};
 
-        (verificationData || []).forEach((item: any) => {
-          verificationMap[item.property_id] = {
-            id: item.id,
-            status: item.status,
-            admin_note: item.admin_note
-          };
-        });
+        (verificationData as PropertyVerificationRow[] | null || []).forEach(
+          (item) => {
+            verificationMap[item.property_id] = {
+              id: item.id,
+              status: item.status,
+              admin_note: item.admin_note
+            };
+          }
+        );
 
-        setProperties(propertyData || []);
-        setUnits(unitData || []);
+        setProperties((propertyData || []) as Property[]);
+        setUnits((unitData || []) as Unit[]);
         setLandlordVerification(landlordData);
         setPropertyVerifications(verificationMap);
       } catch (err) {
@@ -140,9 +157,12 @@ export default function DashboardPage() {
     }
 
     router.push("/login");
+    router.refresh();
   }
 
-  async function submitLandlordVerification(e: React.FormEvent<HTMLFormElement>) {
+  async function submitLandlordVerification(
+    e: React.FormEvent<HTMLFormElement>
+  ) {
     e.preventDefault();
     setError("");
     setNotice("");
@@ -158,6 +178,7 @@ export default function DashboardPage() {
     const user = userData.user;
 
     if (!user) {
+      setSubmitting("");
       router.push("/login");
       return;
     }
@@ -218,6 +239,7 @@ export default function DashboardPage() {
       status: "pending",
       admin_note: null
     });
+
     setNotice("Your landlord verification request has been submitted.");
     setLandlordNotes("");
   }
@@ -231,6 +253,7 @@ export default function DashboardPage() {
     const user = userData.user;
 
     if (!user) {
+      setSubmitting("");
       router.push("/login");
       return;
     }
@@ -287,10 +310,117 @@ export default function DashboardPage() {
     setNotice("Property verification request submitted.");
   }
 
+  async function deleteProperty(property: Property) {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${property.title}"?\n\nThis will permanently delete the building, its units, verification records, reports and reviews. This action cannot be undone.`
+    );
+
+    if (!confirmed) return;
+
+    setError("");
+    setNotice("");
+    setDeletingPropertyId(property.id);
+
+    try {
+      const {
+        data: { user },
+        error: authError
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        throw new Error("Please log in again.");
+      }
+
+      const { data: imageRows, error: imageError } = await supabase
+        .from("property_images")
+        .select("storage_path")
+        .eq("property_id", property.id)
+        .eq("landlord_id", user.id);
+
+      if (imageError) {
+        throw new Error(
+          "Could not retrieve property photos: " + imageError.message
+        );
+      }
+
+      const imagePaths = (imageRows || [])
+        .map((image) => image.storage_path)
+        .filter((path): path is string => Boolean(path));
+
+      const { data: deletedProperty, error: deleteError } = await supabase
+        .from("properties")
+        .delete()
+        .eq("id", property.id)
+        .eq("landlord_id", user.id)
+        .select("id")
+        .maybeSingle();
+
+      if (deleteError) {
+        throw new Error("Property deletion failed: " + deleteError.message);
+      }
+
+      if (!deletedProperty) {
+        throw new Error(
+          "Property was not deleted. Check that you own this property."
+        );
+      }
+
+      let storageWarning = "";
+
+      if (imagePaths.length > 0) {
+        const { error: storageError } = await supabase.storage
+          .from("property-photos")
+          .remove(imagePaths);
+
+        if (storageError) {
+          storageWarning =
+            " The building was deleted, but some photos could not be removed from storage. Please check the property-photos bucket.";
+          console.error("Photo cleanup error:", storageError);
+        }
+      }
+
+      setProperties((previous) =>
+        previous.filter((item) => item.id !== property.id)
+      );
+
+      setUnits((previous) =>
+        previous.filter((unit) => unit.property_id !== property.id)
+      );
+
+      setPropertyVerifications((previous) => {
+        const updated = { ...previous };
+        delete updated[property.id];
+        return updated;
+      });
+
+      setNotice(
+        `"${property.title}" was deleted successfully.${storageWarning}`
+      );
+    } catch (err) {
+      console.error("Property deletion error:", err);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong deleting the property."
+      );
+    } finally {
+      setDeletingPropertyId("");
+    }
+  }
+
   const totalUnits = units.length;
-  const vacantUnits = units.filter((unit) => unit.status === "available").length;
-  const occupiedUnits = units.filter((unit) => unit.status === "occupied").length;
-  const bookedUnits = units.filter((unit) => unit.status === "booked").length;
+
+  const vacantUnits = units.filter(
+    (unit) => unit.status === "available"
+  ).length;
+
+  const occupiedUnits = units.filter(
+    (unit) => unit.status === "occupied"
+  ).length;
+
+  const bookedUnits = units.filter(
+    (unit) => unit.status === "booked"
+  ).length;
 
   function propertyUnits(propertyId: string) {
     return units.filter((unit) => unit.property_id === propertyId);
@@ -310,10 +440,15 @@ export default function DashboardPage() {
           VACANT RENTALS
         </Link>
 
-        <div className="flex items-center gap-5">
+        <div className="flex flex-wrap items-center gap-4">
           <Link href="/" className="text-sm hover:text-emerald-200">
             Home
           </Link>
+
+          <Link href="/profile" className="text-sm hover:text-emerald-200">
+            Edit Profile
+          </Link>
+
           <button
             onClick={logout}
             className="rounded-lg bg-white px-4 py-2 text-sm font-bold text-emerald-900 hover:bg-emerald-100"
@@ -324,14 +459,25 @@ export default function DashboardPage() {
       </nav>
 
       <div className="mx-auto max-w-6xl px-4 py-10">
-        <div className="mb-8">
-          <p className="text-sm font-semibold text-emerald-800">
-            LANDLORD DASHBOARD
-          </p>
-          <h1 className="mt-2 text-3xl font-extrabold text-slate-950">
-            Welcome Back
-          </h1>
-          <p className="mt-2 text-slate-600">{userEmail}</p>
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold text-emerald-800">
+              LANDLORD DASHBOARD
+            </p>
+
+            <h1 className="mt-2 text-3xl font-extrabold text-slate-950">
+              Welcome, {fullName || "Landlord"}
+            </h1>
+
+            <p className="mt-2 text-slate-600">{userEmail}</p>
+          </div>
+
+          <Link
+            href="/profile"
+            className="rounded-lg border border-emerald-800 px-5 py-3 font-bold text-emerald-900 hover:bg-emerald-50"
+          >
+            Edit My Profile
+          </Link>
         </div>
 
         {error && (
@@ -361,7 +507,11 @@ export default function DashboardPage() {
                   </p>
                 </div>
 
-                <span className={`rounded-full px-4 py-2 text-sm font-bold ${statusStyle(landlordVerification?.status)}`}>
+                <span
+                  className={`rounded-full px-4 py-2 text-sm font-bold ${statusStyle(
+                    landlordVerification?.status
+                  )}`}
+                >
                   {landlordVerification?.status
                     ? landlordVerification.status.toUpperCase()
                     : "NOT SUBMITTED"}
@@ -374,8 +524,12 @@ export default function DashboardPage() {
                 </p>
               )}
 
-              {!landlordVerification || landlordVerification.status === "rejected" ? (
-                <form onSubmit={submitLandlordVerification} className="mt-5 grid gap-4 md:grid-cols-2">
+              {!landlordVerification ||
+              landlordVerification.status === "rejected" ? (
+                <form
+                  onSubmit={submitLandlordVerification}
+                  className="mt-5 grid gap-4 md:grid-cols-2"
+                >
                   <div>
                     <label className="mb-1 block text-sm font-bold text-slate-800">
                       Full name
@@ -420,7 +574,9 @@ export default function DashboardPage() {
                     disabled={submitting === "landlord"}
                     className="rounded-lg bg-emerald-800 px-5 py-3 font-bold text-white hover:bg-emerald-950 disabled:opacity-50 md:col-span-2"
                   >
-                    {submitting === "landlord" ? "Submitting..." : "Submit Landlord Verification"}
+                    {submitting === "landlord"
+                      ? "Submitting..."
+                      : "Submit Landlord Verification"}
                   </button>
                 </form>
               ) : (
@@ -435,24 +591,38 @@ export default function DashboardPage() {
             <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl bg-white p-6 shadow-sm">
                 <p className="font-medium text-slate-600">Buildings</p>
-                <p className="mt-2 text-3xl font-extrabold text-slate-950">{properties.length}</p>
+                <p className="mt-2 text-3xl font-extrabold text-slate-950">
+                  {properties.length}
+                </p>
               </div>
+
               <div className="rounded-xl bg-white p-6 shadow-sm">
                 <p className="font-medium text-slate-600">Total Units</p>
-                <p className="mt-2 text-3xl font-extrabold text-slate-950">{totalUnits}</p>
+                <p className="mt-2 text-3xl font-extrabold text-slate-950">
+                  {totalUnits}
+                </p>
               </div>
+
               <div className="rounded-xl bg-white p-6 shadow-sm">
                 <p className="font-medium text-slate-600">Vacant Units</p>
-                <p className="mt-2 text-3xl font-extrabold text-emerald-700">{vacantUnits}</p>
+                <p className="mt-2 text-3xl font-extrabold text-emerald-700">
+                  {vacantUnits}
+                </p>
               </div>
+
               <div className="rounded-xl bg-white p-6 shadow-sm">
                 <p className="font-medium text-slate-600">Occupied / Booked</p>
-                <p className="mt-2 text-3xl font-extrabold text-amber-600">{occupiedUnits + bookedUnits}</p>
+                <p className="mt-2 text-3xl font-extrabold text-amber-600">
+                  {occupiedUnits + bookedUnits}
+                </p>
               </div>
             </div>
 
             <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-              <h2 className="text-2xl font-bold text-slate-950">My Buildings</h2>
+              <h2 className="text-2xl font-bold text-slate-950">
+                My Buildings
+              </h2>
+
               <Link
                 href="/add-property"
                 className="rounded-lg bg-emerald-800 px-5 py-3 font-bold text-white hover:bg-emerald-950"
@@ -463,9 +633,16 @@ export default function DashboardPage() {
 
             {properties.length === 0 ? (
               <div className="rounded-xl bg-white p-10 text-center shadow-sm">
-                <h3 className="text-xl font-bold text-slate-950">No buildings yet</h3>
-                <p className="mt-2 text-slate-600">Add your first rental building to get started.</p>
-                <Link href="/add-property" className="mt-5 inline-block rounded-lg bg-emerald-800 px-6 py-3 font-bold text-white">
+                <h3 className="text-xl font-bold text-slate-950">
+                  No buildings yet
+                </h3>
+                <p className="mt-2 text-slate-600">
+                  Add your first rental building to get started.
+                </p>
+                <Link
+                  href="/add-property"
+                  className="mt-5 inline-block rounded-lg bg-emerald-800 px-6 py-3 font-bold text-white"
+                >
                   Add Your First Building
                 </Link>
               </div>
@@ -473,18 +650,40 @@ export default function DashboardPage() {
               <div className="grid gap-6 md:grid-cols-2">
                 {properties.map((property) => {
                   const buildingUnits = propertyUnits(property.id);
-                  const vacant = buildingUnits.filter((unit) => unit.status === "available").length;
-                  const occupied = buildingUnits.filter((unit) => unit.status === "occupied").length;
-                  const booked = buildingUnits.filter((unit) => unit.status === "booked").length;
+
+                  const vacant = buildingUnits.filter(
+                    (unit) => unit.status === "available"
+                  ).length;
+
+                  const occupied = buildingUnits.filter(
+                    (unit) => unit.status === "occupied"
+                  ).length;
+
+                  const booked = buildingUnits.filter(
+                    (unit) => unit.status === "booked"
+                  ).length;
+
                   const verification = propertyVerifications[property.id];
+                  const isDeleting = deletingPropertyId === property.id;
 
                   return (
-                    <div key={property.id} className="rounded-xl bg-white p-6 shadow-sm">
+                    <div
+                      key={property.id}
+                      className="rounded-xl bg-white p-6 shadow-sm"
+                    >
                       <div className="mb-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h3 className="text-xl font-bold text-slate-950">{property.title}</h3>
-                          <span className={`rounded-full px-3 py-1 text-xs font-bold ${statusStyle(property.verification_status)}`}>
-                            {property.verification_status?.toUpperCase() || "UNVERIFIED"}
+                          <h3 className="text-xl font-bold text-slate-950">
+                            {property.title}
+                          </h3>
+
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-bold ${statusStyle(
+                              property.verification_status
+                            )}`}
+                          >
+                            {property.verification_status?.toUpperCase() ||
+                              "UNVERIFIED"}
                           </span>
                         </div>
 
@@ -492,8 +691,11 @@ export default function DashboardPage() {
                           {property.estate ? `${property.estate}, ` : ""}
                           {property.town}, {property.county}
                         </p>
+
                         {property.address && (
-                          <p className="mt-1 text-sm text-slate-500">{property.address}</p>
+                          <p className="mt-1 text-sm text-slate-500">
+                            {property.address}
+                          </p>
                         )}
                       </div>
 
@@ -506,31 +708,53 @@ export default function DashboardPage() {
                       <div className="mb-5 grid grid-cols-2 gap-3">
                         <div className="rounded-lg bg-slate-50 p-3">
                           <p className="text-sm text-slate-600">Total Units</p>
-                          <p className="text-2xl font-bold text-slate-950">{buildingUnits.length}</p>
+                          <p className="text-2xl font-bold text-slate-950">
+                            {buildingUnits.length}
+                          </p>
                         </div>
+
                         <div className="rounded-lg bg-emerald-50 p-3">
                           <p className="text-sm text-emerald-800">Vacant</p>
-                          <p className="text-2xl font-bold text-emerald-800">{vacant}</p>
+                          <p className="text-2xl font-bold text-emerald-800">
+                            {vacant}
+                          </p>
                         </div>
+
                         <div className="rounded-lg bg-slate-50 p-3">
                           <p className="text-sm text-slate-600">Occupied</p>
-                          <p className="text-2xl font-bold text-slate-950">{occupied}</p>
+                          <p className="text-2xl font-bold text-slate-950">
+                            {occupied}
+                          </p>
                         </div>
+
                         <div className="rounded-lg bg-amber-50 p-3">
                           <p className="text-sm text-amber-800">Booked</p>
-                          <p className="text-2xl font-bold text-amber-800">{booked}</p>
+                          <p className="text-2xl font-bold text-amber-800">
+                            {booked}
+                          </p>
                         </div>
                       </div>
 
-                      <p className="mb-2 text-sm font-bold text-slate-700">Unit Types</p>
+                      <p className="mb-2 text-sm font-bold text-slate-700">
+                        Unit Types
+                      </p>
+
                       <div className="mb-5 flex flex-wrap gap-2">
-                        {propertyTypesFor(buildingUnits).map(([type, count]) => (
-                          <span key={type} className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
-                            {type}: {count}
-                          </span>
-                        ))}
+                        {propertyTypesFor(buildingUnits).map(
+                          ([type, count]) => (
+                            <span
+                              key={type}
+                              className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700"
+                            >
+                              {type}: {count}
+                            </span>
+                          )
+                        )}
+
                         {buildingUnits.length === 0 && (
-                          <span className="text-sm text-slate-500">No units added yet</span>
+                          <span className="text-sm text-slate-500">
+                            No units added yet
+                          </span>
                         )}
                       </div>
 
@@ -540,6 +764,7 @@ export default function DashboardPage() {
                             <label className="mb-2 block text-sm font-bold text-blue-950">
                               Verification details (optional)
                             </label>
+
                             <textarea
                               rows={2}
                               value={propertyNotes[property.id] || ""}
@@ -552,13 +777,18 @@ export default function DashboardPage() {
                               className="w-full rounded-lg border border-blue-200 bg-white p-3 text-sm text-slate-900"
                               placeholder="Any additional information about this building..."
                             />
+
                             <button
                               type="button"
                               disabled={submitting === property.id}
-                              onClick={() => submitPropertyVerification(property.id)}
+                              onClick={() =>
+                                submitPropertyVerification(property.id)
+                              }
                               className="mt-3 w-full rounded-lg bg-blue-800 px-4 py-3 font-bold text-white hover:bg-blue-950 disabled:opacity-50"
                             >
-                              {submitting === property.id ? "Submitting..." : "Request Property Verification"}
+                              {submitting === property.id
+                                ? "Submitting..."
+                                : "Request Property Verification"}
                             </button>
                           </div>
                         )}
@@ -575,12 +805,31 @@ export default function DashboardPage() {
                         </p>
                       )}
 
-                      <Link
-                        href={`/manage-units/${property.id}`}
-                        className="block w-full rounded-lg bg-emerald-800 px-5 py-3 text-center font-bold text-white hover:bg-emerald-950"
-                      >
-                        Manage Units
-                      </Link>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Link
+                          href={`/manage-units/${property.id}`}
+                          className="rounded-lg bg-emerald-800 px-4 py-3 text-center font-bold text-white hover:bg-emerald-950"
+                        >
+                          Manage Units
+                        </Link>
+
+                        {/* Corrected Edit Property link */}
+                        <Link
+                          href={`/add-property/${property.id}`}
+                          className="rounded-lg bg-blue-600 px-4 py-3 text-center font-bold text-white hover:bg-blue-700"
+                        >
+                          Edit Property
+                        </Link>
+
+                        <button
+                          type="button"
+                          disabled={Boolean(deletingPropertyId)}
+                          onClick={() => deleteProperty(property)}
+                          className="rounded-lg border border-red-300 px-4 py-3 font-bold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-2"
+                        >
+                          {isDeleting ? "Deleting Property..." : "Delete Property"}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -595,8 +844,10 @@ export default function DashboardPage() {
 
 function propertyTypesFor(units: Unit[]): [string, number][] {
   const counts: Record<string, number> = {};
+
   units.forEach((unit) => {
     counts[unit.property_type] = (counts[unit.property_type] || 0) + 1;
   });
+
   return Object.entries(counts);
 }
