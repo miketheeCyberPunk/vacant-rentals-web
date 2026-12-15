@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
@@ -28,7 +29,7 @@ type RentalDetails = {
   image_paths: string[];
 };
 
-export default function PropertyDetailsPage() {
+export default function PropertyDetailsContent() {
   const params = useParams();
   const router = useRouter();
   const unitId = params.unitId as string;
@@ -36,20 +37,18 @@ export default function PropertyDetailsPage() {
   const [property, setProperty] = useState<RentalDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-
   const [images, setImages] = useState<string[]>([]);
-  const [verificationStatus, setVerificationStatus] =
-    useState("unverified");
-
+  const [activeImage, setActiveImage] = useState(0);
+  const [verificationStatus, setVerificationStatus] = useState("unverified");
   const [isLoggedIn, setIsLoggedIn] = useState(false);
 
+  const [showReportForm, setShowReportForm] = useState(false);
   const [reportCategory, setReportCategory] = useState("fake_listing");
   const [reportDescription, setReportDescription] = useState("");
   const [reportSubmitting, setReportSubmitting] = useState(false);
   const [reportNotice, setReportNotice] = useState("");
   const [reportError, setReportError] = useState("");
 
-  // Load property details for both logged-in and logged-out visitors.
   useEffect(() => {
     let active = true;
 
@@ -58,21 +57,13 @@ export default function PropertyDetailsPage() {
         setLoading(true);
         setError("");
 
-        // Check whether the visitor is logged in.
         const { data: sessionData, error: sessionError } =
           await supabase.auth.getSession();
 
-        if (sessionError) {
-          throw new Error(sessionError.message);
-        }
+        if (sessionError) throw new Error(sessionError.message);
 
-        if (active) {
-          setIsLoggedIn(!!sessionData.session);
-        }
+        if (active) setIsLoggedIn(!!sessionData.session);
 
-        // Load public property details.
-        // The Supabase function controls whether the phone number
-        // is returned depending on the visitor's login status.
         const { data, error: detailsError } = await supabase.rpc(
           "get_rental_details",
           { p_unit_id: unitId }
@@ -80,7 +71,6 @@ export default function PropertyDetailsPage() {
 
         if (detailsError) {
           console.error("RENTAL DETAILS ERROR:", detailsError);
-
           throw new Error(
             `Could not load house details: ${detailsError.message}`
           );
@@ -98,7 +88,6 @@ export default function PropertyDetailsPage() {
 
         setProperty(rental as RentalDetails);
 
-        // Load property verification status.
         const { data: verificationData, error: verificationError } =
           await supabase
             .from("properties")
@@ -108,7 +97,6 @@ export default function PropertyDetailsPage() {
 
         if (verificationError) {
           console.error("VERIFICATION ERROR:", verificationError);
-
           throw new Error(
             `Could not load verification status: ${verificationError.message}`
           );
@@ -120,7 +108,6 @@ export default function PropertyDetailsPage() {
           );
         }
 
-        // Load property photos.
         const imagePaths: string[] = rental.image_paths || [];
 
         if (imagePaths.length > 0) {
@@ -142,36 +129,32 @@ export default function PropertyDetailsPage() {
 
           if (active) {
             setImages(signedImages.filter(Boolean));
+            setActiveImage(0);
           }
+        } else if (active) {
+          setImages([]);
         }
       } catch (err) {
         console.error("PROPERTY DETAILS ERROR:", err);
 
         if (active) {
           setError(
-            err instanceof Error
-              ? err.message
-              : "Something went wrong."
+            err instanceof Error ? err.message : "Something went wrong."
           );
         }
       } finally {
-        if (active) {
-          setLoading(false);
-        }
+        if (active) setLoading(false);
       }
     }
 
-    if (unitId) {
-      loadProperty();
-    }
+    if (unitId) loadProperty();
 
     return () => {
       active = false;
     };
   }, [unitId]);
 
-  // Submit a property report. Login is required.
-  async function submitReport(e: React.FormEvent<HTMLFormElement>) {
+  async function submitReport(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     setReportError("");
@@ -180,9 +163,7 @@ export default function PropertyDetailsPage() {
     if (!property) return;
 
     if (reportDescription.trim().length < 5) {
-      setReportError(
-        "Please explain the problem in at least 5 characters."
-      );
+      setReportError("Please explain the problem in at least 5 characters.");
       return;
     }
 
@@ -192,15 +173,12 @@ export default function PropertyDetailsPage() {
       const { data: sessionData, error: sessionError } =
         await supabase.auth.getSession();
 
-      if (sessionError) {
-        throw new Error(sessionError.message);
-      }
+      if (sessionError) throw new Error(sessionError.message);
 
       if (!sessionData.session) {
         router.push(
           `/login?redirect=${encodeURIComponent(`/property/${unitId}`)}`
         );
-
         return;
       }
 
@@ -217,19 +195,15 @@ export default function PropertyDetailsPage() {
           status: "new",
         });
 
-      if (insertError) {
-        throw insertError;
-      }
+      if (insertError) throw insertError;
 
       setReportDescription("");
       setReportCategory("fake_listing");
-
       setReportNotice(
         "Thank you. Your report has been submitted for review."
       );
     } catch (err) {
       console.error("REPORT ERROR:", err);
-
       setReportError(
         err instanceof Error
           ? err.message
@@ -240,40 +214,56 @@ export default function PropertyDetailsPage() {
     }
   }
 
-  // Loading screen.
+  function showPreviousImage() {
+    setActiveImage((current) =>
+      current === 0 ? images.length - 1 : current - 1
+    );
+  }
+
+  function showNextImage() {
+    setActiveImage((current) =>
+      current === images.length - 1 ? 0 : current + 1
+    );
+  }
+
   if (loading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-gray-50">
-        <p className="text-lg font-semibold text-gray-600">
-          Loading house details...
-        </p>
+      <main className="flex min-h-screen items-center justify-center bg-[#F6F8F5] px-5">
+        <div className="text-center">
+          <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-emerald-100 border-t-emerald-700" />
+          <p className="mt-5 text-sm font-semibold text-slate-600">
+            Preparing your property details...
+          </p>
+        </div>
       </main>
     );
   }
 
-  // Error screen.
   if (error || !property) {
     return (
-      <main className="min-h-screen bg-gray-50 px-6 py-20 text-center">
-        <h1 className="text-2xl font-black">House Details</h1>
-
-        <p className="mt-4 text-red-600">
-          {error || "House not found."}
-        </p>
-
-        <Link
-          href="/rentals"
-          className="mt-6 inline-block rounded-lg bg-emerald-700 px-6 py-3 font-bold text-white"
-        >
-          Back to Rentals
-        </Link>
+      <main className="flex min-h-screen items-center justify-center bg-[#F6F8F5] px-5 py-20">
+        <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-3xl text-emerald-800">
+            ⌂
+          </div>
+          <h1 className="mt-5 text-2xl font-black text-slate-950">
+            House details unavailable
+          </h1>
+          <p className="mt-3 text-sm leading-6 text-slate-600">
+            {error || "This house could not be found."}
+          </p>
+          <Link
+            href="/rentals"
+            className="mt-7 inline-flex rounded-xl bg-emerald-800 px-6 py-3.5 text-sm font-bold text-white transition hover:bg-emerald-900"
+          >
+            Back to available houses
+          </Link>
+        </div>
       </main>
     );
   }
 
-  // Prepare landlord contact links.
   const cleanedPhone = (property.contact_phone || "").replace(/\D/g, "");
-
   const callLink = cleanedPhone ? `tel:${cleanedPhone}` : "";
 
   const whatsappPhone = cleanedPhone.startsWith("0")
@@ -290,425 +280,594 @@ export default function PropertyDetailsPage() {
     `/property/${unitId}`
   )}`;
 
+  const formattedRent = Math.round(
+    Number(property.monthly_rent)
+  ).toLocaleString("en-KE");
+
+  const formattedDeposit = Math.round(
+    Number(property.deposit_amount || 0)
+  ).toLocaleString("en-KE");
+
+  const locationText = [
+    property.estate,
+    property.town,
+    property.county,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const propertyDescription =
+    property.unit_description ||
+    property.building_description ||
+    "The landlord has not provided a description for this property yet.";
+
   return (
-    <main className="min-h-screen bg-gray-50 text-gray-900">
+    <main className="min-h-screen bg-[#F6F8F5] text-slate-900">
       {/* Navigation */}
-      <nav className="flex flex-wrap items-center justify-between gap-4 border-b bg-white px-6 py-5 md:px-16">
-        <Link href="/" className="text-2xl font-black text-emerald-700">
-          VACANT<span className="text-gray-900"> RENTALS</span>
-        </Link>
-
-        <div className="flex flex-wrap items-center gap-5 text-sm font-semibold">
-          <Link
-            href="/feedback"
-            className="text-gray-600 hover:text-emerald-700"
-          >
-            Feedback
+      <nav className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 shadow-sm backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
+          <Link href="/" className="flex items-center gap-2.5">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#102D23] text-xl font-black text-white shadow-lg shadow-emerald-950/15">
+              V
+            </span>
+            <span className="text-lg font-black tracking-tight text-slate-950 sm:text-xl">
+              VACANT<span className="text-emerald-700"> RENTALS</span>
+            </span>
           </Link>
 
-          <Link
-            href="/rentals"
-            className="text-emerald-700 hover:text-emerald-900"
-          >
-            ← Back to Houses
-          </Link>
+          <div className="flex items-center gap-3 text-sm font-bold sm:gap-6">
+            <Link
+              href="/feedback"
+              className="hidden text-slate-600 transition hover:text-emerald-700 sm:block"
+            >
+              Feedback
+            </Link>
+            <Link
+              href="/rentals"
+              className="rounded-xl border border-slate-200 px-4 py-2.5 text-slate-700 transition hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-800"
+            >
+              <span aria-hidden="true">← </span>
+              <span className="hidden sm:inline">Back to Houses</span>
+              <span className="sm:hidden">Back</span>
+            </Link>
+          </div>
         </div>
       </nav>
 
-      <div className="mx-auto max-w-5xl px-5 py-10">
-        {/* Property heading */}
-        <div className="mb-7">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-full bg-emerald-100 px-4 py-2 text-xs font-bold text-emerald-800">
-              {property.status?.toUpperCase()}
-            </span>
-
-            {verificationStatus === "verified" ? (
-              <span className="rounded-full border border-green-300 bg-green-100 px-4 py-2 text-xs font-extrabold text-green-900">
-                ✓ VERIFIED PROPERTY
-              </span>
-            ) : (
-              <span className="rounded-full bg-slate-200 px-4 py-2 text-xs font-bold text-slate-700">
-                NOT VERIFIED
-              </span>
-            )}
-          </div>
-
-          <h1 className="mt-5 text-3xl font-black md:text-4xl">
+      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
+        {/* Breadcrumb */}
+        <div className="mb-6 flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500">
+          <Link href="/" className="transition hover:text-emerald-700">
+            Home
+          </Link>
+          <span>/</span>
+          <Link href="/rentals" className="transition hover:text-emerald-700">
+            Find a House
+          </Link>
+          <span>/</span>
+          <span className="max-w-[180px] truncate text-slate-800">
             {property.property_name}
-          </h1>
-
-          <p className="mt-2 text-gray-500">
-            {property.estate ? `${property.estate}, ` : ""}
-            {property.town}, {property.county}
-          </p>
+          </span>
         </div>
 
-        {/* Property photos */}
-        <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+        {/* Property heading */}
+        <section className="mb-6 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
+          <div>
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-emerald-100 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-900">
+                {property.status || "Availability not specified"}
+              </span>
+
+              {verificationStatus === "verified" ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-green-200 bg-green-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-green-800">
+                  <span>✓</span> Verified property
+                </span>
+              ) : (
+                <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-600">
+                  Not verified
+                </span>
+              )}
+            </div>
+
+            <h1 className="text-3xl font-black tracking-tight text-slate-950 sm:text-4xl lg:text-5xl">
+              {property.property_name}
+            </h1>
+
+            <p className="mt-3 flex items-center gap-2 text-sm font-medium text-slate-600 sm:text-base">
+              <span className="text-lg text-emerald-700">⌖</span>
+              {locationText || "Location not provided"}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-emerald-100 bg-white px-5 py-4 shadow-sm lg:min-w-[220px]">
+            <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+              Monthly rent
+            </p>
+            <p className="mt-1 text-2xl font-black tracking-tight text-emerald-800 sm:text-3xl">
+              KSh {formattedRent}
+            </p>
+            <p className="mt-1 text-xs font-medium text-slate-500">
+              Per month
+            </p>
+          </div>
+        </section>
+
+        {/* Photo gallery */}
+        <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white p-2 shadow-sm sm:p-3">
           {images.length > 0 ? (
-            <div className="grid gap-2 p-2 md:grid-cols-2">
-              {images.map((image, index) => (
+            <div>
+              <div className="group relative overflow-hidden rounded-2xl bg-slate-100">
                 <img
-                  key={index}
-                  src={image}
-                  alt={`${property.property_name} photo ${index + 1}`}
-                  className="h-64 w-full rounded-xl object-cover"
+                  src={images[activeImage]}
+                  alt={`${property.property_name} property photo ${activeImage + 1}`}
+                  className="h-[260px] w-full object-cover sm:h-[420px] lg:h-[540px]"
                 />
-              ))}
+
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-black/10" />
+
+                {images.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={showPreviousImage}
+                      aria-label="Previous property photo"
+                      className="absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-black/40 text-2xl text-white shadow-lg backdrop-blur transition hover:bg-black/70 sm:left-5 sm:h-12 sm:w-12"
+                    >
+                      ‹
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={showNextImage}
+                      aria-label="Next property photo"
+                      className="absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-black/40 text-2xl text-white shadow-lg backdrop-blur transition hover:bg-black/70 sm:right-5 sm:h-12 sm:w-12"
+                    >
+                      ›
+                    </button>
+
+                    <div className="absolute bottom-4 right-4 rounded-full border border-white/20 bg-black/60 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-md">
+                      {activeImage + 1} / {images.length} photos
+                    </div>
+                  </>
+                )}
+
+                <div className="absolute bottom-4 left-4 rounded-full border border-white/20 bg-black/50 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-md">
+                  {property.property_type}
+                </div>
+              </div>
+
+              {images.length > 1 && (
+                <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                  {images.map((image, index) => (
+                    <button
+                      key={`${image}-${index}`}
+                      type="button"
+                      onClick={() => setActiveImage(index)}
+                      aria-label={`View property photo ${index + 1}`}
+                      aria-pressed={activeImage === index}
+                      className={`relative h-[68px] w-[88px] shrink-0 overflow-hidden rounded-xl border-2 transition sm:h-[82px] sm:w-[112px] ${
+                        activeImage === index
+                          ? "border-emerald-700 opacity-100"
+                          : "border-transparent opacity-65 hover:opacity-100"
+                      }`}
+                    >
+                      <img
+                        src={image}
+                        alt={`Property thumbnail ${index + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
-            <div className="flex h-64 items-center justify-center bg-gradient-to-br from-emerald-100 to-teal-200">
-              <span className="text-8xl">🏠</span>
+            <div className="flex h-[260px] flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-50 via-slate-100 to-lime-100 sm:h-[420px]">
+              <span className="text-7xl text-emerald-800">⌂</span>
+              <p className="mt-4 text-sm font-black tracking-widest text-emerald-900">
+                VACANT RENTALS
+              </p>
+              <p className="mt-2 px-4 text-center text-xs font-medium text-slate-500">
+                Photos have not been added for this property.
+              </p>
             </div>
           )}
         </section>
 
-        <div className="mt-8 grid gap-7 md:grid-cols-3">
-          <section className="space-y-6 md:col-span-2">
-            {/* House information */}
-            <div className="rounded-2xl bg-white p-6 shadow-sm">
-              <h2 className="text-xl font-black">House Information</h2>
-
-              <div className="mt-5 grid grid-cols-2 gap-5">
+        {/* Main content and contact panel */}
+        <div className="mt-8 grid items-start gap-7 lg:grid-cols-3">
+          <div className="min-w-0 space-y-6 lg:col-span-2">
+            {/* Property highlights */}
+            <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="text-sm text-gray-500">House Type</p>
-                  <p className="mt-1 font-bold">
-                    {property.property_type}
+                  <p className="text-xs font-black uppercase tracking-widest text-emerald-700">
+                    Property overview
                   </p>
-                </div>
-
-                <div>
-                  <p className="text-sm text-gray-500">Unit Number</p>
-                  <p className="mt-1 font-bold">
-                    {property.unit_number}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-sm text-gray-500">Bedrooms</p>
-                  <p className="mt-1 font-bold">
-                    {property.bedrooms}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-sm text-gray-500">Bathrooms</p>
-                  <p className="mt-1 font-bold">
-                    {property.bathrooms}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Description */}
-            <div className="rounded-2xl bg-white p-6 shadow-sm">
-              <h2 className="text-xl font-black">Description</h2>
-
-              <p className="mt-4 whitespace-pre-line leading-7 text-gray-600">
-                {property.unit_description ||
-                  property.building_description ||
-                  "No description has been provided."}
-              </p>
-            </div>
-
-            {/* Location */}
-            <div className="rounded-2xl bg-white p-6 shadow-sm">
-              <h2 className="text-xl font-black">Location</h2>
-
-              <p className="mt-4 leading-7 text-gray-600">
-                {property.address || "Address not provided"}
-                <br />
-                {property.estate ? `${property.estate}, ` : ""}
-                {property.town}, {property.county}
-              </p>
-            </div>
-
-            {/* Ratings and reviews */}
-            <div className="rounded-2xl border border-amber-100 bg-white p-6 shadow-sm">
-              <div className="flex items-center gap-3">
-                <span className="text-3xl">⭐</span>
-
-                <div>
-                  <h2 className="text-xl font-black">
-                    Ratings & Reviews
+                  <h2 className="mt-1 text-xl font-black text-slate-950 sm:text-2xl">
+                    House details
                   </h2>
-
-                  <p className="text-sm text-gray-500">
-                    Share your experience with this property.
-                  </p>
                 </div>
+                <span className="rounded-full bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
+                  {property.property_type}
+                </span>
               </div>
 
-              <p className="mt-4 leading-7 text-gray-600">
-                Read reviews from other users and help future house hunters
-                make informed decisions.
+              <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  {
+                    icon: "🛏",
+                    label: "Bedrooms",
+                    value: property.bedrooms,
+                  },
+                  {
+                    icon: "🚿",
+                    label: "Bathrooms",
+                    value: property.bathrooms,
+                  },
+                  {
+                    icon: "⌂",
+                    label: "House type",
+                    value: property.property_type,
+                  },
+                  {
+                    icon: "▣",
+                    label: "Unit number",
+                    value: property.unit_number,
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="rounded-2xl border border-slate-100 bg-slate-50 p-4 transition hover:border-emerald-100 hover:bg-emerald-50/50"
+                  >
+                    <span className="text-2xl">{item.icon}</span>
+                    <p className="mt-3 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      {item.label}
+                    </p>
+                    <p className="mt-1 break-words text-sm font-extrabold text-slate-900">
+                      {item.value ?? "Not specified"}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Property description */}
+            <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+              <p className="text-xs font-black uppercase tracking-widest text-emerald-700">
+                Get to know this home
               </p>
-
-              <Link
-                href={`/property/${unitId}/reviews`}
-                className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-emerald-700 px-6 py-4 text-center font-bold text-white hover:bg-emerald-800"
-              >
-                ⭐ View Ratings & Write a Review
-              </Link>
-
-              <p className="mt-3 text-center text-xs text-gray-500">
-                Registered users can submit property reviews.
-              </p>
-            </div>
-
-            {/* Report listing */}
-            <div className="rounded-2xl border border-red-200 bg-white p-6 shadow-sm">
-              <h2 className="text-xl font-black">
-                Report This Listing
+              <h2 className="mt-1 text-xl font-black text-slate-950">
+                About this property
               </h2>
+              <p className="mt-4 whitespace-pre-line text-sm leading-7 text-slate-600 sm:text-base">
+                {propertyDescription}
+              </p>
+            </section>
 
-              <p className="mt-2 text-sm leading-6 text-gray-600">
-                See incorrect information, suspicious activity, or a property
-                that may not exist? Let us know so our team can review it.
+            {/* Separate review and report buttons */}
+            <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+              <p className="text-xs font-black uppercase tracking-widest text-emerald-700">
+                Community & safety
+              </p>
+              <h2 className="mt-1 text-xl font-black text-slate-950">
+                Help others make informed decisions
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600">
+                Share your experience or let us know if something about this
+                listing does not look right.
               </p>
 
-              {reportNotice && (
-                <p className="mt-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm font-semibold text-green-800">
-                  {reportNotice}
-                </p>
-              )}
-
-              {reportError && (
-                <p className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">
-                  {reportError}
-                </p>
-              )}
-
-              {!isLoggedIn ? (
-                <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
-                  <p className="text-sm leading-6 text-gray-700">
-                    You need to log in to report a property listing.
-                    This helps us protect the platform from false reports.
-                  </p>
-
-                  <Link
-                    href={loginUrl}
-                    className="mt-4 block rounded-lg bg-emerald-700 px-5 py-3 text-center font-bold text-white hover:bg-emerald-800"
-                  >
-                    Log In to Report This Listing
-                  </Link>
-                </div>
-              ) : (
-                <form
-                  onSubmit={submitReport}
-                  className="mt-5 space-y-4"
-                >
-                  <div>
-                    <label className="mb-2 block text-sm font-bold">
-                      Reason for reporting
-                    </label>
-
-                    <select
-                      value={reportCategory}
-                      onChange={(e) =>
-                        setReportCategory(e.target.value)
-                      }
-                      className="w-full rounded-lg border border-slate-300 bg-white p-3"
-                    >
-                      <option value="fake_listing">
-                        Fake or non-existent listing
-                      </option>
-
-                      <option value="incorrect_information">
-                        Incorrect property information
-                      </option>
-
-                      <option value="wrong_photos">
-                        Misleading or incorrect photos
-                      </option>
-
-                      <option value="unavailable_property">
-                        Property is not available
-                      </option>
-
-                      <option value="suspected_scam">
-                        Suspected scam or fraud
-                      </option>
-
-                      <option value="other">
-                        Other concern
-                      </option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="mb-2 block text-sm font-bold">
-                      Explain the problem
-                    </label>
-
-                    <textarea
-                      value={reportDescription}
-                      onChange={(e) =>
-                        setReportDescription(e.target.value)
-                      }
-                      required
-                      minLength={5}
-                      maxLength={2000}
-                      rows={4}
-                      placeholder="Please explain what you noticed..."
-                      className="w-full rounded-lg border border-slate-300 bg-white p-3"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={reportSubmitting}
-                    className="w-full rounded-lg bg-red-700 px-5 py-3 font-bold text-white hover:bg-red-800 disabled:opacity-50"
-                  >
-                    {reportSubmitting
-                      ? "Submitting Report..."
-                      : "Submit Report"}
-                  </button>
-                </form>
-              )}
-
-              <p className="mt-3 text-xs text-gray-500">
-                Reports are reviewed by the VACANT RENTALS administration team.
-              </p>
-            </div>
-          </section>
-
-          {/* Rent, deposit and landlord contact */}
-          <aside className="h-fit rounded-2xl bg-white p-6 shadow-sm">
-            <p className="text-sm font-semibold text-gray-500">
-              Monthly Rent
-            </p>
-
-            <p className="mt-2 text-3xl font-black text-emerald-700">
-              KSh{" "}
-              {Math.round(
-                Number(property.monthly_rent)
-              ).toLocaleString()}
-            </p>
-
-            <p className="mt-1 text-sm text-gray-500">
-              Per month
-            </p>
-
-            <hr className="my-6" />
-
-            <h2 className="font-black">Deposit Information</h2>
-
-            {property.deposit_required ? (
-              <p className="mt-3 text-gray-700">
-                Deposit:{" "}
-                <strong>
-                  KSh{" "}
-                  {Math.round(
-                    Number(property.deposit_amount || 0)
-                  ).toLocaleString()}
-                </strong>
-              </p>
-            ) : (
-              <p className="mt-3 font-semibold text-emerald-700">
-                No deposit required
-              </p>
-            )}
-
-            <hr className="my-6" />
-
-            <h2 className="font-black">Contact for Enquiries</h2>
-
-            {!isLoggedIn ? (
-              <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-                <div className="text-center text-3xl">
-                  🔒
-                </div>
-
-                <p className="mt-3 text-center text-sm font-semibold leading-6 text-gray-700">
-                  Interested in this house?
-                </p>
-
-                <p className="mt-2 text-center text-sm leading-6 text-gray-600">
-                  Log in or create an account to view the landlord's
-                  contact details and make enquiries.
-                </p>
-
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
                 <Link
-                  href={loginUrl}
-                  className="mt-4 block rounded-xl bg-emerald-700 px-5 py-4 text-center font-bold text-white hover:bg-emerald-800"
+                  href={`/property/${unitId}/reviews`}
+                  className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl bg-[#102D23] px-5 py-4 text-center text-sm font-black text-white shadow-sm transition hover:bg-emerald-900"
                 >
-                  Log In to View Contact
+                  <span>⭐</span>
+                  Ratings & Reviews
+                  <span aria-hidden="true">→</span>
                 </Link>
 
-                <p className="mt-3 text-center text-xs text-gray-500">
-                  New to VACANT RENTALS? You can create an account.
-                </p>
-              </div>
-            ) : cleanedPhone ? (
-              <div className="mt-4 space-y-3">
-                <a
-                  href={callLink}
-                  className="block rounded-xl bg-emerald-700 px-5 py-4 text-center font-bold text-white hover:bg-emerald-800"
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReportForm((current) => !current);
+                    setReportError("");
+                    setReportNotice("");
+                  }}
+                  aria-expanded={showReportForm}
+                  className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm font-black text-red-700 transition hover:border-red-300 hover:bg-red-100"
                 >
-                  📞 Call for Enquiries
-                </a>
+                  <span>⚑</span>
+                  {showReportForm ? "Close Report Form" : "Report this Listing"}
+                  <span aria-hidden="true">
+                    {showReportForm ? "−" : "+"}
+                  </span>
+                </button>
+              </div>
 
-                <a
-                  href={whatsappLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block rounded-xl bg-green-600 px-5 py-4 text-center font-bold text-white hover:bg-green-700"
-                >
-                  WhatsApp for Enquiries
-                </a>
-              </div>
-            ) : (
-              <p className="mt-3 text-sm text-gray-500">
-                No enquiry contact number has been added for this unit yet.
+              <p className="mt-3 text-xs leading-5 text-slate-500">
+                Reviews help future tenants. Reports help us identify
+                suspicious or inaccurate listings.
               </p>
+            </section>
+
+            {/* Expandable report form */}
+            {showReportForm && (
+              <section className="rounded-3xl border border-red-100 bg-white p-5 shadow-sm sm:p-7">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-red-50 text-xl">
+                    ⚑
+                  </span>
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-widest text-red-700">
+                      Help keep VACANT RENTALS safe
+                    </p>
+                    <h2 className="mt-1 text-xl font-black text-slate-950">
+                      Report this listing
+                    </h2>
+                    <p className="mt-2 text-sm leading-6 text-slate-600">
+                      Tell us if you notice incorrect information,
+                      suspicious activity, misleading photos or a property
+                      that may not exist.
+                    </p>
+                  </div>
+                </div>
+
+                {reportNotice && (
+                  <p className="mt-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-semibold leading-6 text-green-800">
+                    ✓ {reportNotice}
+                  </p>
+                )}
+
+                {reportError && (
+                  <p className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-semibold leading-6 text-red-800">
+                    {reportError}
+                  </p>
+                )}
+
+                {!isLoggedIn ? (
+                  <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-5">
+                    <p className="text-sm leading-6 text-slate-700">
+                      You need to log in to report a property listing. This
+                      helps us protect the platform from false reports.
+                    </p>
+                    <Link
+                      href={loginUrl}
+                      className="mt-4 block rounded-xl bg-emerald-800 px-5 py-3.5 text-center text-sm font-bold text-white transition hover:bg-emerald-900"
+                    >
+                      Log In to Report This Listing
+                    </Link>
+                  </div>
+                ) : (
+                  <form onSubmit={submitReport} className="mt-5 space-y-4">
+                    <div>
+                      <label className="mb-2 block text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                        Reason for reporting
+                      </label>
+                      <select
+                        value={reportCategory}
+                        onChange={(e) => setReportCategory(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-white p-3.5 text-sm outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100"
+                      >
+                        <option value="fake_listing">
+                          Fake or non-existent listing
+                        </option>
+                        <option value="incorrect_information">
+                          Incorrect property information
+                        </option>
+                        <option value="wrong_photos">
+                          Misleading or incorrect photos
+                        </option>
+                        <option value="unavailable_property">
+                          Property is not available
+                        </option>
+                        <option value="suspected_scam">
+                          Suspected scam or fraud
+                        </option>
+                        <option value="other">Other concern</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-2 block text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                        Explain the problem
+                      </label>
+                      <textarea
+                        value={reportDescription}
+                        onChange={(e) => setReportDescription(e.target.value)}
+                        required
+                        minLength={5}
+                        maxLength={2000}
+                        rows={4}
+                        placeholder="Please explain what you noticed..."
+                        className="w-full rounded-xl border border-slate-200 bg-white p-3.5 text-sm outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={reportSubmitting}
+                      className="w-full rounded-xl bg-red-700 px-5 py-3.5 text-sm font-bold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {reportSubmitting
+                        ? "Submitting Report..."
+                        : "Submit Report"}
+                    </button>
+
+                    <p className="text-xs leading-5 text-slate-500">
+                      Reports are reviewed by the VACANT RENTALS
+                      administration team.
+                    </p>
+                  </form>
+                )}
+              </section>
             )}
 
-            <Link
-              href="/rentals"
-              className="mt-5 block rounded-xl border border-emerald-700 px-5 py-3 text-center font-bold text-emerald-700 hover:bg-emerald-50"
-            >
-              Browse More Houses
-            </Link>
+            {/* Location */}
+            <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+              <p className="text-xs font-black uppercase tracking-widest text-emerald-700">
+                Neighbourhood
+              </p>
+              <h2 className="mt-1 text-xl font-black text-slate-950">
+                Property location
+              </h2>
+
+              <div className="mt-5 flex gap-4 rounded-2xl bg-emerald-50 p-5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-xl text-emerald-800 shadow-sm">
+                  ⌖
+                </div>
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-900">
+                    {property.address || "Address not provided"}
+                  </p>
+                  <p className="mt-1 text-sm leading-6 text-slate-600">
+                    {locationText || "Location not provided"}
+                  </p>
+                </div>
+              </div>
+              <p className="mt-4 text-xs leading-5 text-slate-500">
+                For your safety, confirm the exact location with the landlord
+                before making any payment.
+              </p>
+            </section>
+          </div>
+
+          {/* Rent and contact panel */}
+          <aside className="h-fit lg:sticky lg:top-24">
+            <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.07)]">
+              <div className="relative overflow-hidden bg-gradient-to-br from-[#102D23] via-[#075C46] to-[#087F5B] p-6 text-white sm:p-7">
+                <div className="absolute -right-12 -top-12 h-40 w-40 rounded-full border border-white/10" />
+                <div className="absolute -right-5 -top-5 h-28 w-28 rounded-full border border-white/10" />
+
+                <div className="relative">
+                  <p className="text-xs font-bold uppercase tracking-widest text-emerald-100">
+                    Monthly rental price
+                  </p>
+                  <p className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">
+                    KSh {formattedRent}
+                  </p>
+                  <p className="mt-1 text-xs text-emerald-100">
+                    Per month
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-5 sm:p-6">
+                <h2 className="text-lg font-black text-slate-950">
+                  Deposit information
+                </h2>
+
+                {property.deposit_required ? (
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-4">
+                    <span className="text-sm font-medium text-slate-600">
+                      Required deposit
+                    </span>
+                    <span className="text-sm font-black text-slate-950">
+                      KSh {formattedDeposit}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-xl bg-emerald-50 p-4 text-sm font-bold text-emerald-800">
+                    ✓ No deposit required
+                  </div>
+                )}
+
+                <div className="my-6 border-t border-slate-100" />
+
+                <h2 className="text-lg font-black text-slate-950">
+                  Interested in this house?
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-slate-600">
+                  Contact the landlord to confirm availability, arrange a
+                  viewing and ask any questions.
+                </p>
+
+                {!isLoggedIn ? (
+                  <div className="mt-5 rounded-2xl border border-emerald-100 bg-emerald-50 p-4">
+                    <div className="text-center text-3xl">🔒</div>
+                    <p className="mt-3 text-center text-sm font-bold text-slate-900">
+                      Sign in to contact the landlord
+                    </p>
+                    <p className="mt-2 text-center text-xs leading-5 text-slate-600">
+                      Log in or create an account to view the landlord&apos;s
+                      contact details and make enquiries.
+                    </p>
+                    <Link
+                      href={loginUrl}
+                      className="mt-4 block rounded-xl bg-emerald-800 px-5 py-4 text-center text-sm font-bold text-white shadow-sm transition hover:bg-emerald-900"
+                    >
+                      Log In to View Contact
+                    </Link>
+                    <p className="mt-3 text-center text-[11px] text-slate-500">
+                      New to VACANT RENTALS? You can create an account.
+                    </p>
+                  </div>
+                ) : cleanedPhone ? (
+                  <div className="mt-5 space-y-3">
+                    <a
+                      href={callLink}
+                      className="flex items-center justify-center gap-2 rounded-xl bg-emerald-800 px-5 py-4 text-sm font-bold text-white shadow-md shadow-emerald-800/15 transition hover:bg-emerald-900"
+                    >
+                      <span>☎</span> Call for Enquiries
+                    </a>
+                    <a
+                      href={whatsappLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-center gap-2 rounded-xl bg-green-600 px-5 py-4 text-sm font-bold text-white transition hover:bg-green-700"
+                    >
+                      <span>◉</span> WhatsApp the Landlord
+                    </a>
+                  </div>
+                ) : (
+                  <div className="mt-5 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+                    No enquiry contact number has been added for this unit yet.
+                  </div>
+                )}
+
+                <div className="my-6 border-t border-slate-100" />
+
+                <div className="flex items-start gap-3 rounded-xl bg-slate-50 p-4">
+                  <span className="text-xl">🛡️</span>
+                  <p className="text-xs leading-5 text-slate-600">
+                    Always view a property in person and confirm the landlord
+                    or agent&apos;s details before paying a deposit or rent.
+                  </p>
+                </div>
+
+                <Link
+                  href="/rentals"
+                  className="mt-5 block rounded-xl border border-emerald-700 px-5 py-3.5 text-center text-sm font-bold text-emerald-800 transition hover:bg-emerald-50"
+                >
+                  Browse More Houses
+                </Link>
+              </div>
+            </div>
           </aside>
         </div>
       </div>
 
       {/* Footer */}
-      <footer className="mt-10 bg-gray-950 px-6 py-8 text-center text-white">
-        <h2 className="font-black text-emerald-400">
-          VACANT RENTALS
-        </h2>
-
-        <p className="mt-2 text-sm text-gray-400">
+      <footer className="mt-12 bg-[#102D23] px-6 py-10 text-center text-white">
+        <Link href="/" className="text-lg font-black text-white">
+          VACANT<span className="text-lime-300"> RENTALS</span>
+        </Link>
+        <p className="mt-2 text-sm text-emerald-100/70">
           Find Your Next Home, Without the Hassle.
         </p>
-
         <div className="mt-5 flex flex-wrap justify-center gap-6 text-sm">
-          <Link
-            href="/"
-            className="text-gray-400 hover:text-white"
-          >
+          <Link href="/" className="text-emerald-100/70 transition hover:text-white">
             Home
           </Link>
-
-          <Link
-            href="/rentals"
-            className="text-gray-400 hover:text-white"
-          >
+          <Link href="/rentals" className="text-emerald-100/70 transition hover:text-white">
             Find a House
           </Link>
-
-          <Link
-            href="/feedback"
-            className="text-gray-400 hover:text-white"
-          >
+          <Link href="/feedback" className="text-emerald-100/70 transition hover:text-white">
             Send Feedback
           </Link>
         </div>
-
-        <p className="mt-6 text-xs text-gray-500">
+        <p className="mt-6 text-xs text-emerald-100/50">
           © 2026 VACANT RENTALS. All rights reserved.
         </p>
       </footer>
